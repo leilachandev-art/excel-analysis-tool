@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Excel 数据分析工具 - 最终版</title>
+    <title>Excel 数据分析工具 - 进阶版</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
     <style>
@@ -15,7 +15,7 @@
             padding: 20px;
         }
         .container {
-            max-width: 1600px;
+            max-width: 1700px;
             margin: 0 auto;
             background: white;
             border-radius: 10px;
@@ -65,6 +65,46 @@
         .btn-primary:hover { background: #5568d3; transform: translateY(-2px); }
         .btn-secondary { background: #f0f0f0; color: #333; margin-top: 5px; }
         .btn-secondary:hover { background: #e0e0e0; }
+        .btn-hint { font-size: 11px; color: #888; margin-top: 4px; line-height: 1.4; }
+        .metrics-container, .insights-container {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+        .metric-card {
+            background: white;
+            border-radius: 8px;
+            padding: 15px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            text-align: center;
+        }
+        .metric-card .metric-label { font-size: 12px; color: #666; margin-bottom: 6px; }
+        .metric-card .metric-value { font-size: 22px; font-weight: 700; color: #333; }
+        .metric-card .metric-value-small { font-size: 16px; font-weight: 700; color: #888; }
+        .metric-value-small.up { color: #2e7d32; }
+        .metric-value-small.down { color: #c62828; }
+        .metric-value-small.neutral { color: #888; }
+        .insight-card {
+            background: white;
+            border-radius: 8px;
+            padding: 14px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            font-size: 12px;
+            line-height: 1.8;
+        }
+        .insight-card h4 { font-size: 13px; margin-bottom: 6px; color: #333; }
+        .insight-card.warn { border-left: 4px solid #e65100; }
+        .insight-card.ok { border-left: 4px solid #388e3c; }
+        .snapshot-banner {
+            background: #fff8e1;
+            color: #8d6e00;
+            padding: 10px 15px;
+            border-radius: 6px;
+            margin-bottom: 15px;
+            font-size: 12px;
+            line-height: 1.5;
+        }
         .charts-container {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -85,7 +125,7 @@
         }
         .chart-canvas {
             position: relative;
-            height: 350px;
+            height: 320px;
             width: 100%;
         }
         canvas { display: block; max-width: 100%; }
@@ -106,6 +146,21 @@
             border-bottom: 1px solid #ddd;
         }
         .data-table tr:hover { background: #f5f5f5; }
+        .tier-badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 11px;
+            font-weight: 700;
+            color: white;
+        }
+        .tier-A { background: #667eea; }
+        .tier-B { background: #9575cd; }
+        .tier-C { background: #d1c4e9; color: #333; }
+        .rank-up { color: #2e7d32; font-weight: 600; }
+        .rank-down { color: #c62828; font-weight: 600; }
+        .rank-same { color: #888; }
+        .rank-new { color: #1976d2; font-weight: 600; }
         .status {
             padding: 10px;
             border-radius: 4px;
@@ -133,13 +188,14 @@
         }
         .year-btn:hover { border-color: #667eea; }
         #fileName { font-size: 12px; margin-top: 8px; color: #666; }
+        .table-note { font-size: 11px; color: #888; margin-top: 6px; }
     </style>
 </head>
 <body>
     <div class="container">
         <div class="header">
             <h1>📊 Excel 数据分析工具</h1>
-            <p>一键快速分析，年度+月度数据完整展示</p>
+            <p>客户分层 · 流失预警 · 同比环比 · 趋势与异常提示</p>
         </div>
 
         <div class="content">
@@ -170,45 +226,111 @@
                     <select id="customerColumn"></select>
                 </div>
 
+                <div class="control-group">
+                    <label>5️⃣ 目的地/港口列（可选）</label>
+                    <select id="destColumn"></select>
+                </div>
+
                 <button class="btn btn-primary" onclick="analyzeData()">🔍 开始分析</button>
+                <button class="btn btn-secondary" onclick="exportSnapshot()">📤 导出快照数据</button>
+                <div class="btn-hint">快照只包含汇总统计（客户名+数量等），不含原始日期明细。导出后发给管理员即可用于公开展示。</div>
                 <button class="btn btn-secondary" onclick="resetAll()">🔄 重置</button>
             </div>
 
             <div class="main">
                 <div id="status"></div>
+                <div class="snapshot-banner" id="snapshotBanner" style="display:none;"></div>
 
                 <div class="control-group" style="display: none;" id="yearSelectorContainer">
                     <label>选择年份查看</label>
                     <div class="year-selector" id="yearSelector"></div>
                 </div>
 
+                <div class="metrics-container" id="metricsContainer" style="display: none;">
+                    <div class="metric-card">
+                        <div class="metric-label">本年度总记录数</div>
+                        <div class="metric-value" id="metricTotal">-</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-label">本年度客户数</div>
+                        <div class="metric-value" id="metricCustomers">-</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-label">同比（去年同期）</div>
+                        <div class="metric-value-small neutral" id="metricYoY">-</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-label">环比（较上月）</div>
+                        <div class="metric-value-small neutral" id="metricMoM">-</div>
+                    </div>
+                </div>
+
+                <div class="insights-container" id="insightsContainer" style="display: none;">
+                    <div class="insight-card" id="tierInsight">
+                        <h4>📐 客户分层（ABC）</h4>
+                        <div id="tierInsightBody">-</div>
+                    </div>
+                    <div class="insight-card" id="newOldInsight">
+                        <h4>🆕 新客户 vs 老客户</h4>
+                        <div id="newOldInsightBody">-</div>
+                    </div>
+                    <div class="insight-card" id="churnInsight">
+                        <h4>⚠️ 客户流失预警</h4>
+                        <div id="churnInsightBody">-</div>
+                    </div>
+                    <div class="insight-card" id="anomalyInsight">
+                        <h4>📈 异常波动提示</h4>
+                        <div id="anomalyInsightBody">-</div>
+                    </div>
+                </div>
+
                 <div class="charts-container" id="chartsContainer" style="display: none;">
                     <div class="chart-wrapper">
-                        <div class="chart-title">按客户统计 - 柱状图</div>
+                        <div class="chart-title">按客户统计（颜色=ABC分层）- 柱状图</div>
                         <div class="chart-canvas">
                             <canvas id="barChart"></canvas>
                         </div>
                     </div>
                     <div class="chart-wrapper">
-                        <div class="chart-title">每月柜子数量 - 柱状图</div>
+                        <div class="chart-title">月度同比对比 - 今年 vs 去年</div>
                         <div class="chart-canvas">
                             <canvas id="monthlyBoxChart"></canvas>
+                        </div>
+                    </div>
+                    <div class="chart-wrapper">
+                        <div class="chart-title">累计趋势曲线（YTD）- 今年 vs 去年</div>
+                        <div class="chart-canvas">
+                            <canvas id="ytdChart"></canvas>
+                        </div>
+                    </div>
+                    <div class="chart-wrapper" id="destChartWrapper" style="display:none;">
+                        <div class="chart-title">目的地 / 港口分布 - 柱状图</div>
+                        <div class="chart-canvas">
+                            <canvas id="destChart"></canvas>
                         </div>
                     </div>
                 </div>
 
                 <div id="tableContainer"></div>
+                <div id="churnTableContainer"></div>
             </div>
         </div>
     </div>
 
     <script>
+        // ==== 如需让访客免上传就能看到公开快照，把下面的 null 换成导出的 JSON 对象 ====
+        const SNAPSHOT_DATA = null;
+        // ========================================================================
+
         let workbook = null;
         let currentData = null;
         let rawData = null;
         let allYears = [];
         let selectedYear = null;
         let charts = {};
+        let yearlyAggregates = {}; // { year: { total, monthlyCounts:[12], customerCounts:{}, destinationCounts:{} } }
+        let customerFirstYear = {}; // { customerName: firstYearEverOrdered }
+        const ANOMALY_THRESHOLD = 50; // 环比超过 ±50% 视为异常
 
         const storage = {
             save: (key, value) => localStorage.setItem(`analysis_${key}`, JSON.stringify(value)),
@@ -221,13 +343,102 @@
             }
         };
 
+        // localStorage 只能存文本，存不下 Excel 二进制内容。
+        // 用 IndexedDB 把上次上传的文件原始字节存下来，下次打开页面才能真正免上传恢复 Sheet/图表。
+        const DB_NAME = 'excelAnalysisDB';
+        const STORE_NAME = 'files';
+        const FILE_KEY = 'lastFileBytes';
+
+        function idbOpen() {
+            return new Promise((resolve, reject) => {
+                const req = indexedDB.open(DB_NAME, 1);
+                req.onupgradeneeded = () => {
+                    if (!req.result.objectStoreNames.contains(STORE_NAME)) {
+                        req.result.createObjectStore(STORE_NAME);
+                    }
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+        }
+
+        async function idbSet(key, value) {
+            const db = await idbOpen();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE_NAME, 'readwrite');
+                tx.objectStore(STORE_NAME).put(value, key);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+            });
+        }
+
+        async function idbGet(key) {
+            const db = await idbOpen();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE_NAME, 'readonly');
+                const req = tx.objectStore(STORE_NAME).get(key);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+        }
+
+        async function idbDelete(key) {
+            try {
+                const db = await idbOpen();
+                return new Promise((resolve) => {
+                    const tx = db.transaction(STORE_NAME, 'readwrite');
+                    tx.objectStore(STORE_NAME).delete(key);
+                    tx.oncomplete = () => resolve();
+                    tx.onerror = () => resolve();
+                });
+            } catch {
+                // 忽略
+            }
+        }
+
         window.addEventListener('load', () => {
+            restoreLastSession();
+        });
+
+        async function restoreLastSession() {
             const savedFileName = storage.get('fileName');
             if (savedFileName) {
                 document.getElementById('fileName').textContent = `📄 已选择: ${savedFileName}`;
-                showStatus(`✅ 已记忆上次文件: ${savedFileName}`, 'success');
             }
-        });
+
+            let restoredFromCache = false;
+            try {
+                const cachedBytes = await idbGet(FILE_KEY);
+                if (cachedBytes) {
+                    workbook = XLSX.read(new Uint8Array(cachedBytes), { type: 'array' });
+                    loadSheetNames();
+
+                    const savedSheetName = storage.get('sheetName');
+                    if (savedSheetName && workbook.SheetNames.includes(savedSheetName)) {
+                        document.getElementById('sheetSelect').value = savedSheetName;
+                        onSheetChange();
+
+                        const savedDateCol = storage.get('dateCol');
+                        const savedCustomerCol = storage.get('customerCol');
+                        if (savedDateCol && savedCustomerCol) {
+                            analyzeData();
+                            showStatus(`✅ 已自动恢复上次的分析结果：${savedFileName || ''}`, 'success');
+                        } else {
+                            showStatus(`✅ 已自动恢复文件与 Sheet：${savedSheetName}`, 'success');
+                        }
+                    } else {
+                        showStatus('✅ 已恢复上次上传的文件，请选择 Sheet', 'success');
+                    }
+                    restoredFromCache = true;
+                }
+            } catch (e) {
+                console.warn('恢复缓存文件失败:', e);
+            }
+
+            if (!restoredFromCache && SNAPSHOT_DATA && SNAPSHOT_DATA.years && SNAPSHOT_DATA.years.length) {
+                loadSnapshot(SNAPSHOT_DATA);
+            }
+        }
 
         document.getElementById('fileInput').addEventListener('change', handleFileSelect);
 
@@ -238,6 +449,7 @@
             showStatus(`正在加载文件: ${file.name}...`, 'info');
             document.getElementById('fileName').textContent = `📄 已选择: ${file.name}`;
             storage.save('fileName', file.name);
+            document.getElementById('snapshotBanner').style.display = 'none';
 
             const reader = new FileReader();
             reader.onload = function(event) {
@@ -245,6 +457,8 @@
                     const data = new Uint8Array(event.target.result);
                     workbook = XLSX.read(data, { type: 'array' });
                     loadSheetNames();
+
+                    idbSet(FILE_KEY, data).catch(err => console.warn('缓存文件失败:', err));
 
                     const savedSheetName = storage.get('sheetName');
                     if (savedSheetName && workbook.SheetNames.includes(savedSheetName)) {
@@ -295,24 +509,24 @@
         function loadColumnSelectors(columns) {
             const dateSelect = document.getElementById('dateColumn');
             const customerSelect = document.getElementById('customerColumn');
+            const destSelect = document.getElementById('destColumn');
 
             dateSelect.innerHTML = '<option value="">-- 选择列 --</option>';
             customerSelect.innerHTML = '<option value="">-- 选择列 --</option>';
+            destSelect.innerHTML = '<option value="">-- 不使用（可选）--</option>';
 
             columns.forEach(col => {
-                const opt1 = document.createElement('option');
-                opt1.value = col;
-                opt1.textContent = col;
-                dateSelect.appendChild(opt1);
-
-                const opt2 = document.createElement('option');
-                opt2.value = col;
-                opt2.textContent = col;
-                customerSelect.appendChild(opt2);
+                [dateSelect, customerSelect, destSelect].forEach(select => {
+                    const opt = document.createElement('option');
+                    opt.value = col;
+                    opt.textContent = col;
+                    select.appendChild(opt);
+                });
             });
 
             const savedDateCol = storage.get('dateCol');
             const savedCustomerCol = storage.get('customerCol');
+            const savedDestCol = storage.get('destCol');
 
             if (savedDateCol && columns.includes(savedDateCol)) {
                 dateSelect.value = savedDateCol;
@@ -325,16 +539,24 @@
             } else {
                 autoDetectColumns(columns, 'customer');
             }
+
+            if (savedDestCol && columns.includes(savedDestCol)) {
+                destSelect.value = savedDestCol;
+            } else {
+                autoDetectColumns(columns, 'dest');
+            }
         }
 
         function autoDetectColumns(columns, type) {
-            const dateKeywords = ['日期', '时间', 'date', 'time'];
-            const customerKeywords = ['客户', '公司', 'customer', 'company'];
-            const keywords = type === 'date' ? dateKeywords : customerKeywords;
-            const selectId = type === 'date' ? 'dateColumn' : 'customerColumn';
-
+            const keywordMap = {
+                date: ['日期', '时间', 'date', 'time'],
+                customer: ['客户', '公司', 'customer', 'company'],
+                dest: ['目的地', '港口', '线路', '港', 'destination', 'port', 'route']
+            };
+            const selectIdMap = { date: 'dateColumn', customer: 'customerColumn', dest: 'destColumn' };
+            const keywords = keywordMap[type];
             const col = columns.find(c => keywords.some(kw => c.includes(kw)));
-            if (col) document.getElementById(selectId).value = col;
+            if (col) document.getElementById(selectIdMap[type]).value = col;
         }
 
         function excelSerialToDate(serial) {
@@ -343,7 +565,8 @@
             return new Date(excelEpoch.getTime() + serial * 24 * 60 * 60 * 1000);
         }
 
-        function extractYear(dateVal) {
+        // 统一的日期解析：一次性返回 {year, month}，避免多处重复解析逻辑不一致
+        function parseDateValue(dateVal) {
             if (!dateVal && dateVal !== 0) return null;
             const dateStr = String(dateVal).trim();
 
@@ -351,40 +574,30 @@
                 const num = parseInt(dateStr);
                 if (num > 30000 && num < 50000) {
                     const date = excelSerialToDate(num);
-                    if (date && !isNaN(date.getTime())) return date.getFullYear();
+                    if (date && !isNaN(date.getTime())) {
+                        return { year: date.getFullYear(), month: date.getMonth() + 1 };
+                    }
                 }
             }
 
-            const patterns = [/(\d{4})-/, /(\d{4})\//, /(\d{4})年/];
-            for (const pattern of patterns) {
-                const match = dateStr.match(pattern);
-                if (match) {
-                    const year = parseInt(match[1]);
-                    if (year > 1900 && year < 2100) return year;
-                }
-            }
-            return null;
-        }
-
-        function extractMonth(dateVal) {
-            if (!dateVal) return null;
-            const dateStr = String(dateVal).trim();
-
-            if (/^\d+$/.test(dateStr)) {
-                const num = parseInt(dateStr);
-                if (num > 30000 && num < 50000) {
-                    const date = excelSerialToDate(num);
-                    if (date && !isNaN(date.getTime())) return date.getMonth() + 1;
-                }
-            }
-
-            const patterns = [/(\d{4})-(\d{2})-/, /(\d{4})\/(\d{2})\//, /(\d{4})年(\d{1,2})月/];
-            for (const pattern of patterns) {
+            const fullPatterns = [/(\d{4})-(\d{1,2})-/, /(\d{4})\/(\d{1,2})\//, /(\d{4})年(\d{1,2})月/];
+            for (const pattern of fullPatterns) {
                 const match = dateStr.match(pattern);
                 if (match) {
                     const year = parseInt(match[1]);
                     const month = parseInt(match[2]);
-                    if (year === selectedYear && month >= 1 && month <= 12) return month;
+                    if (year > 1900 && year < 2100 && month >= 1 && month <= 12) {
+                        return { year, month };
+                    }
+                }
+            }
+
+            const yearOnlyPatterns = [/(\d{4})-/, /(\d{4})\//, /(\d{4})年/];
+            for (const pattern of yearOnlyPatterns) {
+                const match = dateStr.match(pattern);
+                if (match) {
+                    const year = parseInt(match[1]);
+                    if (year > 1900 && year < 2100) return { year, month: null };
                 }
             }
             return null;
@@ -398,6 +611,7 @@
 
             const dateCol = document.getElementById('dateColumn').value;
             const customerCol = document.getElementById('customerColumn').value;
+            const destCol = document.getElementById('destColumn').value;
 
             if (!dateCol || !customerCol) {
                 showStatus('❌ 请选择日期列和客户列', 'error');
@@ -406,19 +620,15 @@
 
             storage.save('dateCol', dateCol);
             storage.save('customerCol', customerCol);
+            storage.save('destCol', destCol);
 
-            let successCount = 0;
             const yearSet = new Set();
 
             currentData.forEach(row => {
-                const year = extractYear(row[dateCol]);
-                if (year) {
-                    yearSet.add(year);
-                    successCount++;
-                    row._year = year;
-                } else {
-                    row._year = null;
-                }
+                const parsed = parseDateValue(row[dateCol]);
+                row._year = parsed ? parsed.year : null;
+                row._month = parsed ? parsed.month : null;
+                if (row._year) yearSet.add(row._year);
             });
 
             allYears = Array.from(yearSet).sort((a, b) => b - a);
@@ -428,9 +638,57 @@
                 return;
             }
 
+            computeYearlyAggregates(customerCol, destCol);
+            buildCustomerFirstYearMap();
+
+            document.getElementById('snapshotBanner').style.display = 'none';
             selectedYear = allYears[0];
             createYearSelector();
-            updateCharts(dateCol, customerCol);
+            renderYear(selectedYear);
+        }
+
+        function computeYearlyAggregates(customerCol, destCol) {
+            yearlyAggregates = {};
+            currentData.forEach(row => {
+                const year = row._year;
+                if (!year) return;
+                if (!yearlyAggregates[year]) {
+                    yearlyAggregates[year] = {
+                        total: 0,
+                        monthlyCounts: new Array(12).fill(0),
+                        customerCounts: {},
+                        destinationCounts: {}
+                    };
+                }
+                const agg = yearlyAggregates[year];
+                agg.total++;
+
+                const customer = String(row[customerCol]).trim();
+                if (customer && customer !== 'undefined') {
+                    agg.customerCounts[customer] = (agg.customerCounts[customer] || 0) + 1;
+                }
+
+                if (destCol) {
+                    const dest = String(row[destCol]).trim();
+                    if (dest && dest !== 'undefined') {
+                        agg.destinationCounts[dest] = (agg.destinationCounts[dest] || 0) + 1;
+                    }
+                }
+
+                if (row._month) {
+                    agg.monthlyCounts[row._month - 1]++;
+                }
+            });
+        }
+
+        function buildCustomerFirstYearMap() {
+            customerFirstYear = {};
+            const years = Object.keys(yearlyAggregates).map(Number).sort((a, b) => a - b);
+            years.forEach(y => {
+                Object.keys(yearlyAggregates[y].customerCounts).forEach(c => {
+                    if (!(c in customerFirstYear)) customerFirstYear[c] = y;
+                });
+            });
         }
 
         function createYearSelector() {
@@ -440,50 +698,162 @@
                 const btn = document.createElement('button');
                 btn.className = `year-btn ${year === selectedYear ? 'active' : ''}`;
                 btn.textContent = year;
-                btn.onclick = () => {
-                    selectedYear = year;
-                    createYearSelector();
-                    updateCharts(document.getElementById('dateColumn').value, document.getElementById('customerColumn').value);
-                };
+                btn.onclick = () => renderYear(year);
                 container.appendChild(btn);
             });
             document.getElementById('yearSelectorContainer').style.display = 'block';
         }
 
-        function updateCharts(dateCol, customerCol) {
-            const filteredData = currentData.filter(row => row._year === selectedYear);
+        // ---- 分析辅助函数 ----
 
-            if (filteredData.length === 0) {
-                showStatus(`⚠️ ${selectedYear} 年无有效数据`, 'warning');
-                return;
-            }
+        function computeAbcTiers(agg) {
+            const sorted = Object.keys(agg.customerCounts).sort((a, b) => agg.customerCounts[b] - agg.customerCounts[a]);
+            const total = sorted.reduce((s, c) => s + agg.customerCounts[c], 0);
+            let running = 0;
+            const tierMap = {};
+            sorted.forEach(c => {
+                running += agg.customerCounts[c];
+                const cumPct = total > 0 ? (running / total * 100) : 0;
+                tierMap[c] = cumPct <= 80 ? 'A' : cumPct <= 95 ? 'B' : 'C';
+            });
+            return { tierMap, sorted, total };
+        }
 
-            const customerData = {};
-            filteredData.forEach(row => {
-                const customer = String(row[customerCol]).trim();
-                if (customer && customer !== 'undefined') {
-                    customerData[customer] = (customerData[customer] || 0) + 1;
+        function tierSummary(tierMap, agg) {
+            const sum = { A: { count: 0, orders: 0 }, B: { count: 0, orders: 0 }, C: { count: 0, orders: 0 } };
+            Object.keys(tierMap).forEach(c => {
+                const t = tierMap[c];
+                sum[t].count++;
+                sum[t].orders += agg.customerCounts[c];
+            });
+            return sum;
+        }
+
+        function getNewVsReturning(year) {
+            const cur = yearlyAggregates[year];
+            if (!cur) return null;
+            let newCustomers = 0, newOrders = 0, returningCustomers = 0, returningOrders = 0;
+            Object.keys(cur.customerCounts).forEach(c => {
+                const cnt = cur.customerCounts[c];
+                if (customerFirstYear[c] === year) {
+                    newCustomers++; newOrders += cnt;
+                } else {
+                    returningCustomers++; returningOrders += cnt;
+                }
+            });
+            return { newCustomers, newOrders, returningCustomers, returningOrders };
+        }
+
+        function getChurnedCustomers(year) {
+            const priorYears = Object.keys(yearlyAggregates).map(Number).filter(y => y < year);
+            if (priorYears.length === 0) return [];
+
+            const prevActive = new Set();
+            priorYears.forEach(y => {
+                Object.keys(yearlyAggregates[y].customerCounts).forEach(c => prevActive.add(c));
+            });
+
+            const currentActive = new Set(yearlyAggregates[year] ? Object.keys(yearlyAggregates[year].customerCounts) : []);
+            const churned = [];
+
+            prevActive.forEach(c => {
+                if (!currentActive.has(c)) {
+                    let lastYear = null, lastCount = 0;
+                    for (const y of priorYears.slice().sort((a, b) => b - a)) {
+                        if (yearlyAggregates[y].customerCounts[c]) {
+                            lastYear = y;
+                            lastCount = yearlyAggregates[y].customerCounts[c];
+                            break;
+                        }
+                    }
+                    churned.push({ customer: c, lastYear, lastCount });
                 }
             });
 
-            const customers = Object.keys(customerData)
-                .sort((a, b) => customerData[b] - customerData[a])
-                .slice(0, 15);
-            const counts = customers.map(c => customerData[c]);
+            churned.sort((a, b) => (b.lastYear - a.lastYear) || (b.lastCount - a.lastCount));
+            return churned;
+        }
+
+        function getRankMap(year) {
+            const agg = yearlyAggregates[year];
+            if (!agg) return null;
+            const sorted = Object.keys(agg.customerCounts).sort((a, b) => agg.customerCounts[b] - agg.customerCounts[a]);
+            const map = {};
+            sorted.forEach((c, i) => { map[c] = i + 1; });
+            return map;
+        }
+
+        function getAnomalies(year) {
+            const cur = yearlyAggregates[year];
+            const prev = yearlyAggregates[year - 1];
+            const anomalies = [];
+
+            for (let m = 0; m < 12; m++) {
+                const count = cur.monthlyCounts[m];
+                if (count === 0) continue;
+
+                let prevCount = null;
+                if (m > 0) {
+                    prevCount = cur.monthlyCounts[m - 1];
+                } else if (prev) {
+                    prevCount = prev.monthlyCounts[11];
+                }
+
+                if (prevCount === null || prevCount === 0) continue;
+
+                const pct = (count - prevCount) / prevCount * 100;
+                if (Math.abs(pct) >= ANOMALY_THRESHOLD) {
+                    anomalies.push({ month: m + 1, pct, count, prevCount });
+                }
+            }
+            return anomalies;
+        }
+
+        function cumulativeArray(arr) {
+            let running = 0;
+            return arr.map(v => { running += v; return running; });
+        }
+
+        // ---- 渲染 ----
+
+        function renderYear(year) {
+            selectedYear = year;
+            createYearSelector();
+
+            const agg = yearlyAggregates[year];
+            if (!agg) {
+                showStatus(`⚠️ ${year} 年无有效数据`, 'warning');
+                return;
+            }
 
             document.getElementById('chartsContainer').style.display = 'grid';
+            document.getElementById('metricsContainer').style.display = 'grid';
+            document.getElementById('insightsContainer').style.display = 'grid';
 
-            // 清理旧图表
             if (charts.bar) charts.bar.destroy();
             if (charts.monthly) charts.monthly.destroy();
+            if (charts.ytd) charts.ytd.destroy();
+            if (charts.dest) charts.dest.destroy();
 
-            // 绘制图表
             setTimeout(() => {
                 try {
-                    drawBarChart(customers, counts, selectedYear);
-                    drawMonthlyChart(filteredData, dateCol, selectedYear);
-                    showDataTable(customers, counts, selectedYear);
-                    showStatus(`✅ ${selectedYear} 年分析完成，共 ${filteredData.length} 条数据`, 'success');
+                    const { tierMap, sorted: allSortedCustomers } = computeAbcTiers(agg);
+                    const customers = allSortedCustomers.slice(0, 15);
+                    const counts = customers.map(c => agg.customerCounts[c]);
+
+                    drawBarChart(customers, counts, tierMap, year);
+                    drawComparisonChart(year);
+                    drawYtdChart(year);
+                    drawDestinationChart(year);
+
+                    updateMetrics(year);
+                    updateInsights(year, tierMap, agg);
+
+                    const prevRankMap = getRankMap(year - 1);
+                    showDataTable(customers, counts, year, tierMap, prevRankMap);
+                    showChurnTable(year);
+
+                    showStatus(`✅ ${year} 年分析完成，共 ${agg.total} 条数据`, 'success');
                 } catch (e) {
                     console.error('图表绘制错误:', e);
                     showStatus('❌ 图表绘制出错: ' + e.message, 'error');
@@ -491,7 +861,8 @@
             }, 50);
         }
 
-        function drawBarChart(customers, counts, year) {
+        function drawBarChart(customers, counts, tierMap, year) {
+            const tierColors = { A: '#667eea', B: '#9575cd', C: '#d1c4e9' };
             const canvas = document.getElementById('barChart');
             const ctx = canvas.getContext('2d');
 
@@ -502,7 +873,7 @@
                     datasets: [{
                         label: `${year} 年订单数`,
                         data: counts,
-                        backgroundColor: '#667eea',
+                        backgroundColor: customers.map(c => tierColors[tierMap[c]] || '#667eea'),
                         borderRadius: 4
                     }]
                 },
@@ -510,35 +881,38 @@
                     responsive: true,
                     maintainAspectRatio: false,
                     indexAxis: customers.length > 6 ? 'y' : 'x',
-                    plugins: { legend: { display: true } }
+                    plugins: { legend: { display: false } }
                 }
             });
         }
 
-        function drawMonthlyChart(filteredData, dateCol, year) {
+        function drawComparisonChart(year) {
             const months = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
-            const monthlyBoxes = {};
-            for (let m = 1; m <= 12; m++) monthlyBoxes[m] = 0;
+            const current = yearlyAggregates[year];
+            const previous = yearlyAggregates[year - 1];
 
-            filteredData.forEach(row => {
-                const month = extractMonth(row[dateCol]);
-                if (month) monthlyBoxes[month]++;
-            });
+            const datasets = [{
+                label: `${year} 年`,
+                data: current.monthlyCounts,
+                backgroundColor: '#764ba2',
+                borderRadius: 4
+            }];
+
+            if (previous) {
+                datasets.push({
+                    label: `${year - 1} 年`,
+                    data: previous.monthlyCounts,
+                    backgroundColor: '#c9b8e8',
+                    borderRadius: 4
+                });
+            }
 
             const canvas = document.getElementById('monthlyBoxChart');
             const ctx = canvas.getContext('2d');
 
             charts.monthly = new Chart(ctx, {
                 type: 'bar',
-                data: {
-                    labels: months,
-                    datasets: [{
-                        label: `${year} 年月度柜子数`,
-                        data: Object.values(monthlyBoxes),
-                        backgroundColor: '#764ba2',
-                        borderRadius: 4
-                    }]
-                },
+                data: { labels: months, datasets },
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
@@ -547,20 +921,246 @@
             });
         }
 
-        function showDataTable(customers, counts, year) {
+        function drawYtdChart(year) {
+            const months = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
+            const current = yearlyAggregates[year];
+            const previous = yearlyAggregates[year - 1];
+
+            const datasets = [{
+                label: `${year} 年累计`,
+                data: cumulativeArray(current.monthlyCounts),
+                borderColor: '#667eea',
+                backgroundColor: 'rgba(102,126,234,0.15)',
+                fill: true,
+                tension: 0.25
+            }];
+
+            if (previous) {
+                datasets.push({
+                    label: `${year - 1} 年累计`,
+                    data: cumulativeArray(previous.monthlyCounts),
+                    borderColor: '#c9b8e8',
+                    backgroundColor: 'rgba(201,184,232,0.08)',
+                    fill: true,
+                    borderDash: [5, 5],
+                    tension: 0.25
+                });
+            }
+
+            const canvas = document.getElementById('ytdChart');
+            const ctx = canvas.getContext('2d');
+
+            charts.ytd = new Chart(ctx, {
+                type: 'line',
+                data: { labels: months, datasets },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: true } }
+                }
+            });
+        }
+
+        function drawDestinationChart(year) {
+            const agg = yearlyAggregates[year];
+            const wrapper = document.getElementById('destChartWrapper');
+            const hasDest = agg.destinationCounts && Object.keys(agg.destinationCounts).length > 0;
+
+            if (!hasDest) {
+                wrapper.style.display = 'none';
+                return;
+            }
+            wrapper.style.display = 'block';
+
+            const sortedDest = Object.keys(agg.destinationCounts)
+                .sort((a, b) => agg.destinationCounts[b] - agg.destinationCounts[a])
+                .slice(0, 10);
+            const counts = sortedDest.map(d => agg.destinationCounts[d]);
+
+            const canvas = document.getElementById('destChart');
+            const ctx = canvas.getContext('2d');
+
+            charts.dest = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: sortedDest,
+                    datasets: [{
+                        label: `${year} 年货量`,
+                        data: counts,
+                        backgroundColor: '#26a69a',
+                        borderRadius: 4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    indexAxis: sortedDest.length > 6 ? 'y' : 'x',
+                    plugins: { legend: { display: false } }
+                }
+            });
+        }
+
+        function updateMetrics(year) {
+            const cur = yearlyAggregates[year];
+            const prev = yearlyAggregates[year - 1];
+
+            document.getElementById('metricTotal').textContent = cur.total;
+            document.getElementById('metricCustomers').textContent = Object.keys(cur.customerCounts).length;
+
+            const yoyEl = document.getElementById('metricYoY');
+            const momEl = document.getElementById('metricMoM');
+
+            let lastIdx = -1;
+            for (let i = 11; i >= 0; i--) {
+                if (cur.monthlyCounts[i] > 0) { lastIdx = i; break; }
+            }
+
+            if (lastIdx === -1) {
+                setMetric(yoyEl, '暂无月度数据', 'neutral');
+                setMetric(momEl, '暂无月度数据', 'neutral');
+                return;
+            }
+
+            if (prev) {
+                const curYTD = cur.monthlyCounts.slice(0, lastIdx + 1).reduce((a, b) => a + b, 0);
+                const prevYTD = prev.monthlyCounts.slice(0, lastIdx + 1).reduce((a, b) => a + b, 0);
+                if (prevYTD > 0) {
+                    const pct = ((curYTD - prevYTD) / prevYTD * 100).toFixed(1);
+                    setMetric(yoyEl, `${pct > 0 ? '+' : ''}${pct}%（截至${lastIdx + 1}月）`, pct > 0 ? 'up' : pct < 0 ? 'down' : 'neutral');
+                } else {
+                    setMetric(yoyEl, '去年同期无数据', 'neutral');
+                }
+            } else {
+                setMetric(yoyEl, '无上一年数据', 'neutral');
+            }
+
+            const curCount = cur.monthlyCounts[lastIdx];
+            let prevCount = null;
+            if (lastIdx > 0) {
+                prevCount = cur.monthlyCounts[lastIdx - 1];
+            } else if (prev) {
+                prevCount = prev.monthlyCounts[11];
+            }
+
+            if (prevCount !== null && prevCount > 0) {
+                const pct = ((curCount - prevCount) / prevCount * 100).toFixed(1);
+                setMetric(momEl, `${pct > 0 ? '+' : ''}${pct}%（${lastIdx + 1}月）`, pct > 0 ? 'up' : pct < 0 ? 'down' : 'neutral');
+            } else {
+                setMetric(momEl, '上月无数据', 'neutral');
+            }
+        }
+
+        function setMetric(el, text, cls) {
+            el.textContent = text;
+            el.className = `metric-value-small ${cls}`;
+        }
+
+        function updateInsights(year, tierMap, agg) {
+            // 客户分层
+            const tSum = tierSummary(tierMap, agg);
+            const totalOrders = tSum.A.orders + tSum.B.orders + tSum.C.orders;
+            const pct = (n) => totalOrders > 0 ? (n / totalOrders * 100).toFixed(0) : '0';
+            document.getElementById('tierInsightBody').innerHTML =
+                `<span class="tier-badge tier-A">A</span> 核心客户 ${tSum.A.count} 家 · ${pct(tSum.A.orders)}% 单量<br>` +
+                `<span class="tier-badge tier-B">B</span> 一般客户 ${tSum.B.count} 家 · ${pct(tSum.B.orders)}% 单量<br>` +
+                `<span class="tier-badge tier-C">C</span> 长尾客户 ${tSum.C.count} 家 · ${pct(tSum.C.orders)}% 单量`;
+
+            // 新老客户
+            const nvr = getNewVsReturning(year);
+            const totalNvrOrders = nvr.newOrders + nvr.returningOrders;
+            const pctNvr = (n) => totalNvrOrders > 0 ? (n / totalNvrOrders * 100).toFixed(0) : '0';
+            document.getElementById('newOldInsightBody').innerHTML =
+                `🆕 新客户：${nvr.newCustomers} 家（${nvr.newOrders} 单 · ${pctNvr(nvr.newOrders)}%）<br>` +
+                `🔁 老客户：${nvr.returningCustomers} 家（${nvr.returningOrders} 单 · ${pctNvr(nvr.returningOrders)}%）`;
+
+            // 流失预警
+            const churned = getChurnedCustomers(year);
+            const churnCard = document.getElementById('churnInsight');
+            if (churned.length > 0) {
+                churnCard.className = 'insight-card warn';
+                document.getElementById('churnInsightBody').textContent =
+                    `共 ${churned.length} 家客户已流失（历史下单但 ${year} 年零单），详见下方名单`;
+            } else {
+                churnCard.className = 'insight-card ok';
+                document.getElementById('churnInsightBody').textContent = '✅ 暂无流失客户';
+            }
+
+            // 异常波动
+            const anomalies = getAnomalies(year);
+            const anomalyCard = document.getElementById('anomalyInsight');
+            if (anomalies.length > 0) {
+                anomalyCard.className = 'insight-card warn';
+                const lines = anomalies.slice(0, 3).map(a =>
+                    `${a.month}月 环比 ${a.pct > 0 ? '+' : ''}${a.pct.toFixed(0)}%（${a.count}单，上月${a.prevCount}单）`
+                );
+                let html = lines.join('<br>');
+                if (anomalies.length > 3) html += `<br>...等共 ${anomalies.length} 条`;
+                document.getElementById('anomalyInsightBody').innerHTML = html;
+            } else {
+                anomalyCard.className = 'insight-card ok';
+                document.getElementById('anomalyInsightBody').textContent = '✅ 波动平稳，无明显异常';
+            }
+        }
+
+        function showDataTable(customers, counts, year, tierMap, prevRankMap) {
             const container = document.getElementById('tableContainer');
             const total = counts.reduce((a, b) => a + b, 0);
 
-            let html = `<h3 style="margin-top: 20px;">${year} 年客户统计</h3>
+            let html = `<h3 style="margin-top: 20px;">${year} 年客户排名与分层（前 ${customers.length} 名）</h3>
             <table class="data-table">
-                <tr><th>排名</th><th>客户</th><th>订单数</th><th>占比</th></tr>`;
+                <tr><th>排名</th><th>客户</th><th>分层</th><th>订单数</th><th>占比</th><th>去年排名</th><th>排名变化</th></tr>`;
 
             customers.forEach((c, i) => {
-                const pct = ((counts[i] / total) * 100).toFixed(1);
-                html += `<tr><td>${i + 1}</td><td>${c}</td><td>${counts[i]}</td><td>${pct}%</td></tr>`;
+                const rank = i + 1;
+                const pct = total > 0 ? ((counts[i] / total) * 100).toFixed(1) : '0.0';
+                const tier = tierMap[c] || 'C';
+
+                let prevRankText = '-';
+                let changeHtml = '<span class="rank-same">无历史</span>';
+
+                if (prevRankMap) {
+                    if (prevRankMap[c]) {
+                        const prevRank = prevRankMap[c];
+                        prevRankText = prevRank;
+                        const diff = prevRank - rank;
+                        if (diff > 0) changeHtml = `<span class="rank-up">🔼 ${diff}</span>`;
+                        else if (diff < 0) changeHtml = `<span class="rank-down">🔽 ${Math.abs(diff)}</span>`;
+                        else changeHtml = '<span class="rank-same">持平</span>';
+                    } else {
+                        prevRankText = '-';
+                        changeHtml = '<span class="rank-new">🆕 新上榜</span>';
+                    }
+                }
+
+                html += `<tr><td>${rank}</td><td>${c}</td><td><span class="tier-badge tier-${tier}">${tier}</span></td><td>${counts[i]}</td><td>${pct}%</td><td>${prevRankText}</td><td>${changeHtml}</td></tr>`;
             });
 
             html += '</table>';
+            container.innerHTML = html;
+        }
+
+        function showChurnTable(year) {
+            const container = document.getElementById('churnTableContainer');
+            const churned = getChurnedCustomers(year);
+
+            if (churned.length === 0) {
+                container.innerHTML = '';
+                return;
+            }
+
+            const shown = churned.slice(0, 30);
+            let html = `<h3 style="margin-top: 20px;">⚠️ 客户流失预警（共 ${churned.length} 家）</h3>
+            <table class="data-table">
+                <tr><th>客户</th><th>最近下单年份</th><th>当年订单数</th></tr>`;
+
+            shown.forEach(item => {
+                html += `<tr><td>${item.customer}</td><td>${item.lastYear}</td><td>${item.lastCount}</td></tr>`;
+            });
+
+            html += '</table>';
+            if (churned.length > shown.length) {
+                html += `<div class="table-note">仅显示前 ${shown.length} 家，共 ${churned.length} 家流失客户</div>`;
+            }
             container.innerHTML = html;
         }
 
@@ -570,17 +1170,86 @@
             el.textContent = msg;
         }
 
+        // 导出汇总快照：只包含各年份的月度数量、客户名+数量、目的地名+数量，不含原始逐行明细/日期
+        function exportSnapshot() {
+            if (Object.keys(yearlyAggregates).length === 0) {
+                showStatus('❌ 请先完成分析，再导出快照', 'error');
+                return;
+            }
+
+            const years = Object.keys(yearlyAggregates).map(Number).sort((a, b) => b - a);
+            const snapshot = { generatedAt: new Date().toISOString(), years, byYear: {} };
+
+            years.forEach(y => {
+                const agg = yearlyAggregates[y];
+                const yearData = {
+                    total: agg.total,
+                    monthlyCounts: agg.monthlyCounts,
+                    customerCounts: agg.customerCounts
+                };
+                if (agg.destinationCounts && Object.keys(agg.destinationCounts).length > 0) {
+                    yearData.destinationCounts = agg.destinationCounts;
+                }
+                snapshot.byYear[y] = yearData;
+            });
+
+            const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'analysis-snapshot.json';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+
+            showStatus('✅ 快照已导出（analysis-snapshot.json），发给管理员嵌入网页即可让访客免上传查看', 'success');
+        }
+
+        // 加载内嵌快照：让访客打开网站时无需上传即可看到公开数据
+        function loadSnapshot(snapshot) {
+            yearlyAggregates = {};
+            snapshot.years.forEach(y => {
+                const d = snapshot.byYear[y];
+                yearlyAggregates[y] = {
+                    total: d.total,
+                    monthlyCounts: d.monthlyCounts,
+                    customerCounts: d.customerCounts,
+                    destinationCounts: d.destinationCounts || {}
+                };
+            });
+
+            buildCustomerFirstYearMap();
+
+            allYears = snapshot.years.slice().sort((a, b) => b - a);
+            selectedYear = allYears[0];
+
+            const banner = document.getElementById('snapshotBanner');
+            banner.style.display = 'block';
+            banner.textContent = `📊 当前展示的是预先生成的公开汇总数据（生成时间：${new Date(snapshot.generatedAt).toLocaleString('zh-CN')}）。如需查看你自己的 Excel，可在左侧上传文件。`;
+
+            createYearSelector();
+            renderYear(selectedYear);
+        }
+
         function resetAll() {
             document.getElementById('fileInput').value = '';
             document.getElementById('fileName').textContent = '';
             document.getElementById('sheetSelect').innerHTML = '<option>-- 选择 Sheet --</option>';
             document.getElementById('chartsContainer').style.display = 'none';
+            document.getElementById('metricsContainer').style.display = 'none';
+            document.getElementById('insightsContainer').style.display = 'none';
             document.getElementById('tableContainer').innerHTML = '';
+            document.getElementById('churnTableContainer').innerHTML = '';
             document.getElementById('yearSelectorContainer').style.display = 'none';
+            document.getElementById('snapshotBanner').style.display = 'none';
             workbook = null;
             currentData = null;
             allYears = [];
             selectedYear = null;
+            yearlyAggregates = {};
+            customerFirstYear = {};
+            idbDelete(FILE_KEY);
             showStatus('✅ 已重置', 'success');
         }
     </script>
