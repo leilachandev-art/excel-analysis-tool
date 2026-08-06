@@ -66,6 +66,16 @@
         .btn-secondary { background: #f0f0f0; color: #333; margin-top: 5px; }
         .btn-secondary:hover { background: #e0e0e0; }
         .btn-hint { font-size: 11px; color: #888; margin-top: 4px; line-height: 1.4; }
+        .progress-container { margin-top: 12px; }
+        .progress-label { font-size: 11px; color: #666; margin-bottom: 4px; }
+        .progress-bar-track { width: 100%; height: 8px; background: #e0e0e0; border-radius: 4px; overflow: hidden; }
+        .progress-bar-fill {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, #667eea, #764ba2);
+            transition: width 0.25s ease;
+        }
+        .progress-percent { font-size: 11px; color: #888; margin-top: 3px; text-align: right; }
         .metrics-container, .insights-container {
             display: grid;
             grid-template-columns: repeat(4, 1fr);
@@ -235,6 +245,14 @@
                 <button class="btn btn-secondary" onclick="exportSnapshot()">📤 导出快照数据</button>
                 <div class="btn-hint">快照只包含汇总统计（客户名+数量等），不含原始日期明细。导出后发给管理员即可用于公开展示。</div>
                 <button class="btn btn-secondary" onclick="resetAll()">🔄 重置</button>
+
+                <div class="progress-container" id="progressContainer" style="display:none;">
+                    <div class="progress-label" id="progressLabel">正在处理...</div>
+                    <div class="progress-bar-track">
+                        <div class="progress-bar-fill" id="progressBarFill"></div>
+                    </div>
+                    <div class="progress-percent" id="progressPercent">0%</div>
+                </div>
             </div>
 
             <div class="main">
@@ -439,6 +457,39 @@
             }
         };
 
+        // ---- 进度条 ----
+        function showProgress(label, percent) {
+            const c = document.getElementById('progressContainer');
+            c.style.display = 'block';
+            document.getElementById('progressLabel').textContent = label;
+            setProgressPercent(percent);
+        }
+
+        function setProgressPercent(percent) {
+            const p = Math.max(0, Math.min(100, percent));
+            document.getElementById('progressBarFill').style.width = p + '%';
+            document.getElementById('progressPercent').textContent = Math.round(p) + '%';
+        }
+
+        function hideProgress() {
+            document.getElementById('progressContainer').style.display = 'none';
+        }
+
+        // 依次执行一组函数，每步之间用 setTimeout 让出主线程，这样进度条才能真正被浏览器渲染出来
+        function runSteps(steps, index = 0) {
+            if (index >= steps.length) return;
+            setTimeout(() => {
+                try {
+                    steps[index]();
+                    runSteps(steps, index + 1);
+                } catch (e) {
+                    console.error('处理出错:', e);
+                    showStatus('❌ 处理出错: ' + e.message, 'error');
+                    hideProgress();
+                }
+            }, index === 0 ? 50 : 0);
+        }
+
         // localStorage 只能存文本，存不下 Excel 二进制内容。
         // 用 IndexedDB 把上次上传的文件原始字节存下来，下次打开页面才能真正免上传恢复 Sheet/图表。
         const DB_NAME = 'excelAnalysisDB';
@@ -506,13 +557,14 @@
             try {
                 const cachedBytes = await idbGet(FILE_KEY);
                 if (cachedBytes) {
+                    showProgress('恢复上次的文件...', 20);
                     workbook = XLSX.read(new Uint8Array(cachedBytes), { type: 'array' });
                     loadSheetNames();
 
                     const savedSheetName = storage.get('sheetName');
                     if (savedSheetName && workbook.SheetNames.includes(savedSheetName)) {
                         document.getElementById('sheetSelect').value = savedSheetName;
-                        onSheetChange();
+                        await onSheetChange();
 
                         const savedDateCol = storage.get('dateCol');
                         const savedCustomerCol = storage.get('customerCol');
@@ -520,15 +572,18 @@
                             analyzeData();
                             showStatus(`✅ 已自动恢复上次的分析结果：${savedFileName || ''}`, 'success');
                         } else {
+                            hideProgress();
                             showStatus(`✅ 已自动恢复文件与 Sheet：${savedSheetName}`, 'success');
                         }
                     } else {
+                        hideProgress();
                         showStatus('✅ 已恢复上次上传的文件，请选择 Sheet', 'success');
                     }
                     restoredFromCache = true;
                 }
             } catch (e) {
                 console.warn('恢复缓存文件失败:', e);
+                hideProgress();
             }
 
             if (!restoredFromCache && SNAPSHOT_DATA && SNAPSHOT_DATA.years && SNAPSHOT_DATA.years.length) {
@@ -542,32 +597,54 @@
             const file = e.target.files[0];
             if (!file) return;
 
-            showStatus(`正在加载文件: ${file.name}...`, 'info');
             document.getElementById('fileName').textContent = `📄 已选择: ${file.name}`;
             storage.save('fileName', file.name);
             document.getElementById('snapshotBanner').style.display = 'none';
 
+            showProgress(`读取文件: ${file.name}...`, 0);
+
             const reader = new FileReader();
-            reader.onload = function(event) {
-                try {
-                    const data = new Uint8Array(event.target.result);
-                    workbook = XLSX.read(data, { type: 'array' });
-                    loadSheetNames();
 
-                    idbSet(FILE_KEY, data).catch(err => console.warn('缓存文件失败:', err));
-
-                    const savedSheetName = storage.get('sheetName');
-                    if (savedSheetName && workbook.SheetNames.includes(savedSheetName)) {
-                        document.getElementById('sheetSelect').value = savedSheetName;
-                        onSheetChange();
-                        showStatus(`✅ 文件加载成功！已自动选择: ${savedSheetName}`, 'success');
-                    } else {
-                        showStatus('✅ 文件加载成功！请选择 Sheet', 'success');
-                    }
-                } catch (error) {
-                    showStatus('❌ 文件加载失败: ' + error.message, 'error');
+            reader.onprogress = (event) => {
+                if (event.lengthComputable) {
+                    setProgressPercent((event.loaded / event.total) * 55);
                 }
             };
+
+            reader.onerror = () => {
+                showStatus('❌ 文件读取失败', 'error');
+                hideProgress();
+            };
+
+            reader.onload = async function(event) {
+                showProgress('解析 Excel 结构中...', 60);
+
+                setTimeout(async () => {
+                    try {
+                        const data = new Uint8Array(event.target.result);
+                        workbook = XLSX.read(data, { type: 'array' });
+                        setProgressPercent(85);
+                        loadSheetNames();
+
+                        idbSet(FILE_KEY, data).catch(err => console.warn('缓存文件失败:', err));
+
+                        const savedSheetName = storage.get('sheetName');
+                        if (savedSheetName && workbook.SheetNames.includes(savedSheetName)) {
+                            document.getElementById('sheetSelect').value = savedSheetName;
+                            await onSheetChange();
+                            showStatus(`✅ 文件加载成功！已自动选择: ${savedSheetName}`, 'success');
+                        } else {
+                            setProgressPercent(100);
+                            showStatus('✅ 文件加载成功！请选择 Sheet', 'success');
+                            setTimeout(hideProgress, 400);
+                        }
+                    } catch (error) {
+                        showStatus('❌ 文件加载失败: ' + error.message, 'error');
+                        hideProgress();
+                    }
+                }, 30);
+            };
+
             reader.readAsArrayBuffer(file);
         }
 
@@ -582,24 +659,42 @@
             });
         }
 
+        // 返回 Promise，方便调用方（比如恢复上次会话时）等待 Sheet 真正解析完成后再往下走
         function onSheetChange() {
-            const sheetName = document.getElementById('sheetSelect').value;
-            if (!sheetName) return;
+            return new Promise((resolve) => {
+                const sheetName = document.getElementById('sheetSelect').value;
+                if (!sheetName) { resolve(false); return; }
 
-            storage.save('sheetName', sheetName);
+                storage.save('sheetName', sheetName);
+                showProgress('解析 Sheet 数据...', 70);
 
-            const sheet = workbook.Sheets[sheetName];
-            rawData = XLSX.utils.sheet_to_json(sheet);
-            currentData = JSON.parse(JSON.stringify(rawData));
+                setTimeout(() => {
+                    try {
+                        const sheet = workbook.Sheets[sheetName];
+                        rawData = XLSX.utils.sheet_to_json(sheet);
+                        currentData = JSON.parse(JSON.stringify(rawData));
 
-            if (rawData.length === 0) {
-                showStatus('❌ 该 Sheet 无数据', 'error');
-                return;
-            }
+                        if (rawData.length === 0) {
+                            showStatus('❌ 该 Sheet 无数据', 'error');
+                            hideProgress();
+                            resolve(false);
+                            return;
+                        }
 
-            const columns = Object.keys(rawData[0]);
-            loadColumnSelectors(columns);
-            showStatus(`✅ Sheet 加载成功，共 ${rawData.length} 行数据`, 'success');
+                        setProgressPercent(95);
+                        const columns = Object.keys(rawData[0]);
+                        loadColumnSelectors(columns);
+                        setProgressPercent(100);
+                        showStatus(`✅ Sheet 加载成功，共 ${rawData.length} 行数据`, 'success');
+                        setTimeout(hideProgress, 400);
+                        resolve(true);
+                    } catch (err) {
+                        showStatus('❌ Sheet 解析失败: ' + err.message, 'error');
+                        hideProgress();
+                        resolve(false);
+                    }
+                }, 30);
+            });
         }
 
         function loadColumnSelectors(columns) {
@@ -718,29 +813,40 @@
             storage.save('customerCol', customerCol);
             storage.save('destCol', destCol);
 
-            const yearSet = new Set();
+            showProgress('正在解析日期...', 10);
 
-            currentData.forEach(row => {
-                const parsed = parseDateValue(row[dateCol]);
-                row._year = parsed ? parsed.year : null;
-                row._month = parsed ? parsed.month : null;
-                if (row._year) yearSet.add(row._year);
-            });
+            setTimeout(() => {
+                try {
+                    const yearSet = new Set();
 
-            allYears = Array.from(yearSet).sort((a, b) => b - a);
+                    currentData.forEach(row => {
+                        const parsed = parseDateValue(row[dateCol]);
+                        row._year = parsed ? parsed.year : null;
+                        row._month = parsed ? parsed.month : null;
+                        if (row._year) yearSet.add(row._year);
+                    });
 
-            if (allYears.length === 0) {
-                showStatus('❌ 无法解析任何年份', 'error');
-                return;
-            }
+                    allYears = Array.from(yearSet).sort((a, b) => b - a);
 
-            computeYearlyAggregates(customerCol, destCol);
-            buildCustomerFirstYearMap();
+                    if (allYears.length === 0) {
+                        showStatus('❌ 无法解析任何年份', 'error');
+                        hideProgress();
+                        return;
+                    }
 
-            document.getElementById('snapshotBanner').style.display = 'none';
-            selectedYear = allYears[0];
-            createYearSelector();
-            renderYear(selectedYear);
+                    computeYearlyAggregates(customerCol, destCol);
+                    buildCustomerFirstYearMap();
+
+                    document.getElementById('snapshotBanner').style.display = 'none';
+                    selectedYear = allYears[0];
+                    createYearSelector();
+                    renderYear(selectedYear); // renderYear 会接管进度条，继续跑到 100%
+                } catch (e) {
+                    console.error(e);
+                    showStatus('❌ 分析出错: ' + e.message, 'error');
+                    hideProgress();
+                }
+            }, 30);
         }
 
         function computeYearlyAggregates(customerCol, destCol) {
@@ -919,6 +1025,7 @@
             const agg = yearlyAggregates[year];
             if (!agg) {
                 showStatus(`⚠️ ${year} 年无有效数据`, 'warning');
+                hideProgress();
                 return;
             }
 
@@ -931,30 +1038,46 @@
             if (charts.ytd) charts.ytd.destroy();
             if (charts.dest) charts.dest.destroy();
 
-            setTimeout(() => {
-                try {
-                    const { tierMap, sorted: allSortedCustomers } = computeAbcTiers(agg);
-                    const customers = allSortedCustomers.slice(0, 15);
-                    const counts = customers.map(c => agg.customerCounts[c]);
+            showProgress('准备数据...', 10);
 
+            let tierMap, allSortedCustomers, customers, counts, prevRankMap;
+
+            runSteps([
+                () => {
+                    setProgressPercent(25);
+                    const r = computeAbcTiers(agg);
+                    tierMap = r.tierMap;
+                    allSortedCustomers = r.sorted;
+                    customers = allSortedCustomers.slice(0, 15);
+                    counts = customers.map(c => agg.customerCounts[c]);
+                },
+                () => {
+                    setProgressPercent(45);
                     drawBarChart(customers, counts, tierMap, year);
                     drawComparisonChart(year);
+                },
+                () => {
+                    setProgressPercent(60);
                     drawYtdChart(year);
                     drawDestinationChart(year);
-
+                },
+                () => {
+                    setProgressPercent(75);
                     updateMetrics(year);
                     updateInsights(year, tierMap, agg);
-
-                    const prevRankMap = getRankMap(year - 1);
+                },
+                () => {
+                    setProgressPercent(90);
+                    prevRankMap = getRankMap(year - 1);
                     showDataTable(customers, counts, year, tierMap, prevRankMap);
                     showChurnTable(year);
-
+                },
+                () => {
+                    setProgressPercent(100);
                     showStatus(`✅ ${year} 年分析完成，共 ${agg.total} 条数据`, 'success');
-                } catch (e) {
-                    console.error('图表绘制错误:', e);
-                    showStatus('❌ 图表绘制出错: ' + e.message, 'error');
+                    setTimeout(hideProgress, 400);
                 }
-            }, 50);
+            ]);
         }
 
         function drawBarChart(customers, counts, tierMap, year) {
@@ -1346,6 +1469,7 @@
             yearlyAggregates = {};
             customerFirstYear = {};
             idbDelete(FILE_KEY);
+            hideProgress();
             showStatus('✅ 已重置', 'success');
         }
     </script>
