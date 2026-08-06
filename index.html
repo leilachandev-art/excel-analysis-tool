@@ -115,6 +115,15 @@
             font-size: 12px;
             line-height: 1.5;
         }
+        .month-alert-banner {
+            padding: 12px 16px;
+            border-radius: 6px;
+            margin-bottom: 15px;
+            font-size: 13px;
+            line-height: 1.6;
+        }
+        .month-alert-banner.alert-down { background: #ffebee; color: #c62828; border-left: 4px solid #c62828; }
+        .month-alert-banner.alert-up { background: #e8f5e9; color: #2e7d32; border-left: 4px solid #2e7d32; }
         .charts-container {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -258,6 +267,7 @@
             <div class="main">
                 <div id="status"></div>
                 <div class="snapshot-banner" id="snapshotBanner" style="display:none;"></div>
+                <div class="month-alert-banner" id="monthAlertBanner" style="display:none;"></div>
 
                 <div class="control-group" style="display: none;" id="yearSelectorContainer">
                     <label>选择年份查看</label>
@@ -985,6 +995,33 @@
             return map;
         }
 
+        // 找到本年度最新有数据的月份，并与上一个月（可跨年取去年12月）对比
+        function getLatestMonthComparison(year) {
+            const cur = yearlyAggregates[year];
+            const prev = yearlyAggregates[year - 1];
+
+            let lastIdx = -1;
+            for (let i = 11; i >= 0; i--) {
+                if (cur.monthlyCounts[i] > 0) { lastIdx = i; break; }
+            }
+            if (lastIdx === -1) return null;
+
+            const curCount = cur.monthlyCounts[lastIdx];
+            let prevCount = null;
+            if (lastIdx > 0) {
+                prevCount = cur.monthlyCounts[lastIdx - 1];
+            } else if (prev) {
+                prevCount = prev.monthlyCounts[11];
+            }
+
+            if (prevCount === null || prevCount === 0) {
+                return { month: lastIdx + 1, curCount, prevCount, pct: null };
+            }
+
+            const pct = (curCount - prevCount) / prevCount * 100;
+            return { month: lastIdx + 1, curCount, prevCount, pct };
+        }
+
         function getAnomalies(year) {
             const cur = yearlyAggregates[year];
             const prev = yearlyAggregates[year - 1];
@@ -1064,6 +1101,7 @@
                 () => {
                     setProgressPercent(75);
                     updateMetrics(year);
+                    updateMonthAlert(year);
                     updateInsights(year, tierMap, agg);
                 },
                 () => {
@@ -1229,23 +1267,20 @@
             const yoyEl = document.getElementById('metricYoY');
             const momEl = document.getElementById('metricMoM');
 
-            let lastIdx = -1;
-            for (let i = 11; i >= 0; i--) {
-                if (cur.monthlyCounts[i] > 0) { lastIdx = i; break; }
-            }
+            const latest = getLatestMonthComparison(year);
 
-            if (lastIdx === -1) {
+            if (!latest) {
                 setMetric(yoyEl, '暂无月度数据', 'neutral');
                 setMetric(momEl, '暂无月度数据', 'neutral');
                 return;
             }
 
             if (prev) {
-                const curYTD = cur.monthlyCounts.slice(0, lastIdx + 1).reduce((a, b) => a + b, 0);
-                const prevYTD = prev.monthlyCounts.slice(0, lastIdx + 1).reduce((a, b) => a + b, 0);
+                const curYTD = cur.monthlyCounts.slice(0, latest.month).reduce((a, b) => a + b, 0);
+                const prevYTD = prev.monthlyCounts.slice(0, latest.month).reduce((a, b) => a + b, 0);
                 if (prevYTD > 0) {
                     const pct = ((curYTD - prevYTD) / prevYTD * 100).toFixed(1);
-                    setMetric(yoyEl, `${pct > 0 ? '+' : ''}${pct}%（截至${lastIdx + 1}月）`, pct > 0 ? 'up' : pct < 0 ? 'down' : 'neutral');
+                    setMetric(yoyEl, `${pct > 0 ? '+' : ''}${pct}%（截至${latest.month}月）`, pct > 0 ? 'up' : pct < 0 ? 'down' : 'neutral');
                 } else {
                     setMetric(yoyEl, '去年同期无数据', 'neutral');
                 }
@@ -1253,20 +1288,30 @@
                 setMetric(yoyEl, '无上一年数据', 'neutral');
             }
 
-            const curCount = cur.monthlyCounts[lastIdx];
-            let prevCount = null;
-            if (lastIdx > 0) {
-                prevCount = cur.monthlyCounts[lastIdx - 1];
-            } else if (prev) {
-                prevCount = prev.monthlyCounts[11];
-            }
-
-            if (prevCount !== null && prevCount > 0) {
-                const pct = ((curCount - prevCount) / prevCount * 100).toFixed(1);
-                setMetric(momEl, `${pct > 0 ? '+' : ''}${pct}%（${lastIdx + 1}月）`, pct > 0 ? 'up' : pct < 0 ? 'down' : 'neutral');
+            if (latest.pct !== null) {
+                const pct = latest.pct.toFixed(1);
+                setMetric(momEl, `${pct > 0 ? '+' : ''}${pct}%（${latest.month}月）`, pct > 0 ? 'up' : pct < 0 ? 'down' : 'neutral');
             } else {
                 setMetric(momEl, '上月无数据', 'neutral');
             }
+        }
+
+        // 当前（最新）月份如果环比异常，显示醒目的提醒横幅
+        function updateMonthAlert(year) {
+            const banner = document.getElementById('monthAlertBanner');
+            const latest = getLatestMonthComparison(year);
+
+            if (!latest || latest.pct === null || Math.abs(latest.pct) < ANOMALY_THRESHOLD) {
+                banner.style.display = 'none';
+                return;
+            }
+
+            const isDrop = latest.pct < 0;
+            const pctText = `${latest.pct > 0 ? '+' : ''}${latest.pct.toFixed(0)}%`;
+            banner.className = 'month-alert-banner ' + (isDrop ? 'alert-down' : 'alert-up');
+            banner.innerHTML = `${isDrop ? '📉' : '📈'} <strong>本月异常提醒：</strong>${year} 年 ${latest.month} 月订单环比 ${pctText}（${latest.curCount} 单，上月 ${latest.prevCount} 单）` +
+                `，建议关注${isDrop ? '业务下滑的原因' : '突增是否可持续、是否需要增加资源'}。`;
+            banner.style.display = 'block';
         }
 
         function setMetric(el, text, cls) {
@@ -1304,8 +1349,8 @@
                 document.getElementById('churnInsightBody').textContent = '✅ 暂无流失客户';
             }
 
-            // 异常波动
-            const anomalies = getAnomalies(year);
+            // 异常波动（最新月份优先显示，避免被年初的异常挤掉）
+            const anomalies = getAnomalies(year).slice().sort((a, b) => b.month - a.month);
             const anomalyCard = document.getElementById('anomalyInsight');
             if (anomalies.length > 0) {
                 anomalyCard.className = 'insight-card warn';
@@ -1462,6 +1507,7 @@
             document.getElementById('churnTableContainer').innerHTML = '';
             document.getElementById('yearSelectorContainer').style.display = 'none';
             document.getElementById('snapshotBanner').style.display = 'none';
+            document.getElementById('monthAlertBanner').style.display = 'none';
             workbook = null;
             currentData = null;
             allYears = [];
